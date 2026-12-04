@@ -80,26 +80,36 @@
 
 ## 手机竖屏模式
 
-新建工作台在窄屏竖屏（包括折叠手机外屏）默认使用**底部卡片栏**。在「外观与比例 → 窄屏竖屏卡片栏位置」可选择顶部、底部或侧边，升级时已有工作台和保存的组合保留原位置。
+新建工作台在窄屏竖屏（包括折叠手机外屏）默认使用**底部卡片栏**。在「外观与比例 → 窄屏竖屏卡片栏位置」可选择顶部、底部或侧边，升级时已有工作台和保存的组合保留原位置。使用侧栏时，可在同一面板的「侧栏位置」选择左侧或右侧。
 
 - **全宽 1:1 主视野**：横排卡片栏为主应用留出整行宽度；底部卡片栏位于 Dock 上方，隐藏 Dock 后卡片栏也随之下移。
 - **直觉单手手势**：左右滑动浏览卡片，轻点切为主应用。底部卡片向上拖入主区分屏、向下滑出移除；顶部卡片的方向相反。
 - **自动随横竖屏切换**：切换到横屏或宽屏内屏时自动使用侧栏，返回窄屏竖屏时恢复所选位置。
 
-<div align="center">
 <table>
   <tr>
-    <td align="center" width="50%">
-      <a href="docs/screens/phone-top-rail-full.webp"><img src="docs/screens/phone-top-rail-full.webp" alt="手机竖屏隐藏 Dock 满屏形态" width="300" /></a><br />
-      <sub><strong>顶部卡片栏 · 隐藏 Dock</strong></sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="docs/screens/phone-top-rail-dock.webp"><img src="docs/screens/phone-top-rail-dock.webp" alt="手机竖屏带 Dock 完整形态" width="300" /></a><br />
-      <sub><strong>顶部卡片栏 · 带 Dock</strong></sub>
-    </td>
+    <th>底部卡片栏</th>
+    <th>底部卡片栏 · 展开 Dock</th>
+    <th>顶部卡片栏</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screens/narrow-rail-bottom.webp" alt="卡片栏位于主应用下方，菜单和 Dock 开关在左端" width="240" /></td>
+    <td><img src="docs/screens/narrow-rail-bottom-dock.webp" alt="展开 Dock 后，底部卡片栏移到 Dock 上方" width="240" /></td>
+    <td><img src="docs/screens/narrow-rail-top.webp" alt="主应用上方的横排卡片栏" width="240" /></td>
   </tr>
 </table>
-</div>
+
+<details>
+<summary>查看左右侧栏、位置设置与 Dock 细节</summary>
+
+<img src="docs/screens/narrow-rail-side.webp" alt="左侧卡片栏与主窗口" width="240" />
+<img src="docs/screens/narrow-rail-side-right.webp" alt="右侧卡片栏与主窗口" width="240" />
+
+<img src="docs/screens/narrow-rail-position.webp" alt="外观与比例中的卡片栏位置、侧栏左右位置与卡片样式" width="360" />
+
+<img src="docs/screens/narrow-rail-detail.webp" alt="底部卡片预览、添加卡片入口和展开的 Dock" width="560" />
+
+</details>
 
 ---
 
