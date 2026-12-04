@@ -6,12 +6,13 @@ import cn.paperfly.workbench.model.WorkspaceStyle;
 final class StageLayout {
     static final float SIDE_YAW = 28f;
     static final float DOCK_INSET_DP = 62;
+    static final int DOCK_REVEAL_HEIGHT_DP = 32, DOCK_REVEAL_MARGIN_DP = 6;
     static final float PRIMARY_HORIZONTAL_MARGIN_DP = 8;
-    static final float PHONE_TOP_RAIL_MAX_WIDTH_DP = 600f;
+    static final float PHONE_HORIZONTAL_RAIL_MAX_WIDTH_DP = 600f;
     static final float PHONE_LANDSCAPE_MAX_HEIGHT_DP = 500f;
     static final float PHONE_LANDSCAPE_MAX_STATUS_BAR_DP = 34f;
-    static final float TOP_RAIL_HANDLE_GAP_DP = 10f;
-    static final float TOP_RAIL_DOCK_GAP_DP = 8f;
+    static final float HORIZONTAL_RAIL_HANDLE_GAP_DP = 10f;
+    static final float HORIZONTAL_RAIL_DOCK_GAP_DP = 8f;
     // iQOO reference: far/near vertical edges ≈ 0.917, with a shared vertical vanishing point.
     static final float SIDE_EDGE_RATIO = 11f / 12f;
 
@@ -84,8 +85,8 @@ final class StageLayout {
         return style.cardMode==WorkspaceStyle.CARDS_COMPACT?base*.82f:base;
     }
 
-    static boolean usesTopRail(int width, int height, float density, WorkspaceStyle style) {
-        return style.topRailInPhonePortrait && height > width && width / density < PHONE_TOP_RAIL_MAX_WIDTH_DP;
+    static boolean usesHorizontalRail(int width, int height, float density, WorkspaceStyle style) {
+        return style.phoneRailPosition != WorkspaceStyle.PhoneRailPosition.SIDE && height > width && width / density < PHONE_HORIZONTAL_RAIL_MAX_WIDTH_DP;
     }
 
     static boolean isPhoneLandscape(int width, int height, float density) {
@@ -104,43 +105,58 @@ final class StageLayout {
     }
 
     static int fullPrimaryLeft(int width, int height, float density, WorkspaceStyle style) {
-        return usesTopRail(width, height, density, style) ? 0
+        return usesHorizontalRail(width, height, density, style) ? 0
                 : Math.round(railWidthFor(width, height, density, style) + PRIMARY_HORIZONTAL_MARGIN_DP * density);
     }
 
     private int dp(float value) { return Math.round(value * density); }
     private boolean portrait() { return height > width; }
-    boolean topRail() { return usesTopRail(width, height, density, style); }
+    boolean horizontalRail() { return usesHorizontalRail(width, height, density, style); }
     boolean phoneLandscape() { return isPhoneLandscape(width, height, density); }
     boolean reservesDockCanvas(boolean dockVisible, boolean dockAutoHide) {
         if (fullscreen || !dockVisible) return false;
-        return !(dockAutoHide && (topRail() || phoneLandscape()));
+        return !(dockAutoHide && (horizontalRail() || phoneLandscape()));
     }
-    float dockInsetDp() { return topRail() || phoneLandscape() ? DOCK_INSET_DP + TOP_RAIL_DOCK_GAP_DP : DOCK_INSET_DP; }
+    float dockInsetDp() { return horizontalRail() || phoneLandscape() ? DOCK_INSET_DP + HORIZONTAL_RAIL_DOCK_GAP_DP : DOCK_INSET_DP; }
+    boolean bottomRail() { return horizontalRail() && style.phoneRailPosition == WorkspaceStyle.PhoneRailPosition.BOTTOM; }
+    float dockClearance(boolean visible, boolean revealButton) {
+        if (visible) return dp(dockInsetDp());
+        return revealButton && bottomRail() ? dp(DOCK_REVEAL_HEIGHT_DP + DOCK_REVEAL_MARGIN_DP + HORIZONTAL_RAIL_DOCK_GAP_DP) : 0;
+    }
     int gap() { return dp(portrait() ? 8 : 12); }
-    float railLeft() { return topRail() ? dp(PRIMARY_HORIZONTAL_MARGIN_DP) : (style.railRight ? width - railWidth() : 0); }
-    float railRight() { return topRail() ? Math.max(railLeft() + 1, width - dp(PRIMARY_HORIZONTAL_MARGIN_DP)) : (style.railRight ? width : railWidth()); }
-    float railTop() { return topRail() ? dp(4) : (fullscreen ? dp(8) : dp(phoneLandscape() ? 48 : 56)); }
-    float railBottom() { return topRail() ? railTop() + topRailHeight() : height - dp(fullscreen ? 56 : (phoneLandscape() ? 0 : 8)); }
-    float topRailHandleCenterY() { return railBottom() + dp(TOP_RAIL_HANDLE_GAP_DP) + dp(10); }
+    float railLeft() { return horizontalRail() ? dp(PRIMARY_HORIZONTAL_MARGIN_DP) : (style.railRight ? width - railWidth() : 0); }
+    float railRight() { return horizontalRail() ? Math.max(railLeft() + 1, width - dp(PRIMARY_HORIZONTAL_MARGIN_DP)) : (style.railRight ? width : railWidth()); }
+    float railTop() {
+        if (bottomRail()) return height - dockInset - dp(4) - horizontalRailHeight();
+        return horizontalRail() ? dp(4) : (fullscreen ? dp(8) : dp(phoneLandscape() ? 48 : 56));
+    }
+    float railBottom() { return horizontalRail() ? railTop() + horizontalRailHeight() : height - dp(fullscreen ? 56 : (phoneLandscape() ? 0 : 8)); }
+    boolean pastRailTowardMain(float x, float y) {
+        if (horizontalRail()) return bottomRail() ? y < railTop() : y > railBottom();
+        return style.railRight ? x < railLeft() : x > railRight();
+    }
+    float handleCenterY(float presentedTop, float presentedBottom) {
+        int offset = dp(HORIZONTAL_RAIL_HANDLE_GAP_DP) + dp(10);
+        return bottomRail() ? presentedTop - offset : presentedBottom + offset;
+    }
     float perspectiveHorizon() { return (railTop() + railBottom()) / 2; }
-    float railHeight() { return topRail() ? topRailHeight() : Math.max(dp(100), railBottom() - railTop()); }
-    float railViewport() { return topRail() ? Math.max(dp(100), railRight() - railLeft()) : railHeight(); }
+    float railHeight() { return horizontalRail() ? horizontalRailHeight() : Math.max(dp(100), railBottom() - railTop()); }
+    float railViewport() { return horizontalRail() ? Math.max(dp(100), railRight() - railLeft()) : railHeight(); }
     float railWidth() { return railWidthFor(width, height, density, style); }
     int railEntries() { return Math.max(1, windowCount); } // N - 1 side cards and one Add card.
     float railGap() { return dp(12); }
-    float railBadgeSize() { return topRail() ? topRailHeight() : railCardHeight(); }
-    float railItem() { return (topRail() ? topRailCardWidth() : railCardHeight()) + railGap(); }
-    private float topRailBaseHeight() {
+    float railBadgeSize() { return horizontalRail() ? horizontalRailHeight() : railCardHeight(); }
+    float railItem() { return (horizontalRail() ? horizontalRailCardWidth() : railCardHeight()) + railGap(); }
+    private float horizontalRailBaseHeight() {
         return Math.max(dp(72), Math.min(dp(116), Math.round(height * .145f)));
     }
-    private float topRailHeight() {
-        float base = topRailBaseHeight();
+    private float horizontalRailHeight() {
+        float base = horizontalRailBaseHeight();
         if (style.cardMode == WorkspaceStyle.CARDS_ICONS) return Math.min(base, dp(56));
         return style.cardMode == WorkspaceStyle.CARDS_COMPACT ? Math.max(dp(58), Math.round(base * .82f)) : base;
     }
-    private float topRailCardWidth() {
-        float h = topRailHeight();
+    private float horizontalRailCardWidth() {
+        float h = horizontalRailHeight();
         if (style.cardMode == WorkspaceStyle.CARDS_ICONS) return h;
         float ratio = railCardRatio();
         float maxCardWidth = Math.max(dp(48), railViewport() * .42f);
@@ -153,8 +169,8 @@ final class StageLayout {
     }
     private Bounds normalPrimaryCanvas() {
         Bounds result;
-        if (topRail()) {
-            float mainTop = railBottom() + dp(TOP_RAIL_HANDLE_GAP_DP);
+        if (horizontalRail()) {
+            float mainTop = railBottom() + dp(HORIZONTAL_RAIL_HANDLE_GAP_DP);
             float margin = dp(PRIMARY_HORIZONTAL_MARGIN_DP);
             float reserveDock = fullscreen ? dp(dockInsetDp()) : dockInset;
             result = new Bounds(margin, mainTop, Math.max(margin + 1, width - margin),
@@ -255,21 +271,22 @@ final class StageLayout {
     /** App configuration ignores the display-only scale; aspect ratio still defines the logical canvas. */
     Bounds canvasTarget(int slot,float railOffset){
         Bounds result=leftTarget(slot,railOffset);
-        if(slot==0&&dockInset>0)result=new Bounds(result.left,result.top,result.right,Math.max(result.top+1,result.bottom-dockInset));
+        if(slot==0&&dockInset>0&&!bottomRail())result=new Bounds(result.left,result.top,result.right,Math.max(result.top+1,result.bottom-dockInset));
         if(slot==0&&!fullscreen&&style.aspectRatio>0){float w=Math.min(result.width(),result.height()*style.aspectRatio),h=w/style.aspectRatio;
             result=new Bounds(result.left+(result.width()-w)/2,result.top+(result.height()-h)/2,result.left+(result.width()+w)/2,result.top+(result.height()+h)/2);}
-        return !topRail() && style.railRight ? new Bounds(width - result.right, result.top, width - result.left, result.bottom) : result;
+        return !horizontalRail() && style.railRight ? new Bounds(width - result.right, result.top, width - result.left, result.bottom) : result;
     }
     private Bounds leftTarget(int slot, float railOffset) {
         if (slot < 0) throw new IllegalArgumentException("Unknown slot");
-        if (topRail()) {
-            float mainTop = railBottom() + dp(TOP_RAIL_HANDLE_GAP_DP);
+        if (horizontalRail()) {
             if (slot == 0) {
-                if (fullscreen) return new Bounds(0, mainTop, width, Math.max(mainTop + 1, height));
-                float margin = dp(PRIMARY_HORIZONTAL_MARGIN_DP);
-                return new Bounds(margin, mainTop, Math.max(margin + 1, width - margin), Math.max(mainTop + 1, height));
+                int gap = dp(HORIZONTAL_RAIL_HANDLE_GAP_DP);
+                float mainTop = bottomRail() ? 0 : railBottom() + gap;
+                float mainBottom = bottomRail() ? railTop() - gap : height;
+                float margin = fullscreen ? 0 : dp(PRIMARY_HORIZONTAL_MARGIN_DP);
+                return new Bounds(margin, mainTop, Math.max(margin + 1, width - margin), Math.max(mainTop + 1, mainBottom));
             }
-            float h = topRailHeight(), w = topRailCardWidth(), item = railItem();
+            float h = horizontalRailHeight(), w = horizontalRailCardWidth(), item = railItem();
             float x = railLeft() + RailLayout.itemTop(slot - 1, railEntries(), item, railViewport(), railOffset) + railGap() / 2;
             float y = railTop();
             return new Bounds(x, y, x + w, y + h);
