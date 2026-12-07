@@ -82,13 +82,14 @@ final class StageLayout {
                 width * style.maxRailFraction);
     }
     static float railWidthFor(int width, int height, float density, WorkspaceStyle style) {
+        if (style.railHidden) return 0f;
         float base=baseRailWidthFor(width,height,density,style);
         if(style.cardMode==WorkspaceStyle.CARDS_ICONS)return Math.min(base,(56+(height>width?8:12))*density);
         return style.cardMode==WorkspaceStyle.CARDS_COMPACT?base*.82f:base;
     }
 
     static boolean usesHorizontalRail(int width, int height, float density, WorkspaceStyle style) {
-        return style.phoneRailPosition != WorkspaceStyle.PhoneRailPosition.SIDE && height > width && width / density < PHONE_HORIZONTAL_RAIL_MAX_WIDTH_DP;
+        return !style.railHidden && style.phoneRailPosition != WorkspaceStyle.PhoneRailPosition.SIDE && height > width && width / density < PHONE_HORIZONTAL_RAIL_MAX_WIDTH_DP;
     }
 
     static boolean isPhoneLandscape(int width, int height, float density) {
@@ -107,17 +108,19 @@ final class StageLayout {
     }
 
     static int fullPrimaryLeft(int width, int height, float density, WorkspaceStyle style) {
-        return usesHorizontalRail(width, height, density, style) ? 0
+        return style.railHidden || usesHorizontalRail(width, height, density, style) ? 0
                 : Math.round(railWidthFor(width, height, density, style) + PRIMARY_HORIZONTAL_MARGIN_DP * density);
     }
 
     private int dp(float value) { return Math.round(value * density); }
     private boolean portrait() { return height > width; }
+    boolean railHidden() { return style.railHidden; }
     boolean horizontalRail() { return usesHorizontalRail(width, height, density, style); }
     boolean phoneLandscape() { return isPhoneLandscape(width, height, density); }
     boolean reservesDockCanvas(boolean dockVisible, boolean dockAutoHide) {
         if (fullscreen || !dockVisible) return false;
-        return !(dockAutoHide && (horizontalRail() || phoneLandscape()));
+        boolean phonePortrait = portrait() && width / density < PHONE_HORIZONTAL_RAIL_MAX_WIDTH_DP;
+        return !(dockAutoHide && (horizontalRail() || phoneLandscape() || (style.railHidden && phonePortrait)));
     }
     float dockInsetDp() { return horizontalRail() || phoneLandscape() ? DOCK_INSET_DP + HORIZONTAL_RAIL_DOCK_GAP_DP : DOCK_INSET_DP; }
     boolean bottomRail() { return horizontalRail() && style.phoneRailPosition == WorkspaceStyle.PhoneRailPosition.BOTTOM; }
@@ -237,7 +240,10 @@ final class StageLayout {
         return result;
     }
     private float railCardHeight() {
-        if(style.cardMode==WorkspaceStyle.CARDS_ICONS)return Math.max(1,Math.min(dp(56),railWidth()-gap()));
+        if(style.cardMode==WorkspaceStyle.CARDS_ICONS){
+            float railW=style.railHidden?baseRailWidthFor(width,height,density,style):railWidth();
+            return Math.max(1,Math.min(dp(56),railW-gap()));
+        }
         float ratio=railCardRatio();
         float available=baseRailWidthFor(width,height,density,style)-gap();
         float referenceHeight=railHeight();
@@ -353,7 +359,7 @@ final class StageLayout {
                     Math.max(verticalMargin + 1, height - verticalMargin));
         }
         float ratio=railCardRatio();
-        float h=railCardHeight(),w=style.cardMode==WorkspaceStyle.CARDS_ICONS?h:h*ratio,x=(rail+gap-w)/2;
+        float h=railCardHeight(),w=style.cardMode==WorkspaceStyle.CARDS_ICONS?h:h*ratio,x=style.railHidden?-w:(rail+gap-w)/2;
         float y = top + railItemStart(slot, railOffset);
         return new Bounds(x, y, x + w, y + h);
     }

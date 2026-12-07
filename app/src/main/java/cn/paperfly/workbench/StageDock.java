@@ -394,7 +394,7 @@ final class StageDock extends LinearLayout {
             if(!value.isFolder()&&(previous==null||previous.icon!=value.icon))bindIcon(icon,value.icon);
             if(value.isFolder())bindPreview(value,previous);
             icon.setAlpha(value.available?1f:.36f);
-            setSelected(value.selected);
+            if(previous==null||previous.selected!=value.selected)setSelected(value.selected);
             item=value;
             if(previous==null||previous.expanded()!=value.expanded()||previous.isFolder()!=value.isFolder())layoutContents(value);
             if(previous==null||!Objects.equals(previous.name,value.name))label.setText(value.name);
@@ -403,7 +403,7 @@ final class StageDock extends LinearLayout {
                     section+(value.id<0?"打开 ":"切换 ")+value.name+(value.available?"":" · 暂不可用");
             if(!description.contentEquals(getContentDescription()==null?"":getContentDescription()))setContentDescription(description);
             if(previous==null||!Objects.equals(previous.name,value.name)||previous.section!=value.section)setTooltipText(value.isFolder()?value.name:section+value.name);
-            indicator.invalidate();
+            if(previous==null||previous.running!=value.running||previous.selected!=value.selected||(previous.slot>0)!=(value.slot>0))indicator.invalidate();
         }
 
         private void layoutContents(Item value){

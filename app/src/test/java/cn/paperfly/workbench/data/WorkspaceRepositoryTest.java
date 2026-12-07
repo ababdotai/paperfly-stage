@@ -399,6 +399,86 @@ public class WorkspaceRepositoryTest {
         assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
     }
 
+    @Test public void schemaSixteenMigratesRailKeepActiveToOffWhilePreservingOtherPreferencesAndAllowsReEnabling() throws Exception {
+        Disk disk = new Disk();
+        WorkspaceLibrary initial = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]")
+                .withAutoImportRecentApps(true)
+                .withMenuPreferences(new MenuPreferences(true, true, true, false));
+        JSONObject v16 = new JSONObject(codec.encode(initial));
+        cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(v16, 16);
+        assertEquals(16, v16.getInt("schemaVersion"));
+        assertTrue(v16.getJSONObject("menuPreferences").getBoolean("railKeepActive"));
+        disk.document = v16.toString();
+        String untouched = disk.document;
+
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(untouched, disk.document);
+
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertFalse(migrated.menuPreferences.railKeepActive);
+        assertTrue(migrated.menuPreferences.workspaceFullscreen);
+        assertTrue(migrated.menuPreferences.parallelMode);
+        assertFalse(migrated.menuPreferences.touchGesturesEnabled);
+        assertTrue(migrated.autoImportRecentApps);
+        assertEquals(initial.current.cards.get(0).id, migrated.current.cards.get(0).id);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        // After migrating to schema 17, explicitly re-enabling railKeepActive must persist.
+        repo.setMenuPreferences(migrated.menuPreferences.withRailKeepActive(true));
+        WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+        assertTrue(reopened.menuPreferences.railKeepActive);
+        assertTrue(reopened.menuPreferences.workspaceFullscreen);
+        assertTrue(reopened.menuPreferences.parallelMode);
+        assertFalse(reopened.menuPreferences.touchGesturesEnabled);
+    }
+
+    @Test public void schemaNineteenMigratesRailHiddenToFalseAndSchemaTwentyPersistsAndValidatesIt() throws Exception {
+        Disk disk = new Disk();
+        WorkspaceLibrary initial = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition saved = initial.current.named("saved-rail", "常规组合");
+        WorkspaceLibrary library = initial.withSaved(Collections.singletonList(saved));
+        JSONObject v19 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(codec.encode(library)), 19);
+        v19.getJSONObject("current").getJSONObject("style").remove("railHidden");
+        v19.getJSONArray("saved").getJSONObject(0).getJSONObject("style").remove("railHidden");
+        assertEquals(19, v19.getInt("schemaVersion"));
+        assertFalse(v19.getJSONObject("current").getJSONObject("style").has("railHidden"));
+        assertFalse(v19.getJSONArray("saved").getJSONObject(0).getJSONObject("style").has("railHidden"));
+        disk.document = v19.toString();
+        String untouched = disk.document;
+
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        disk.fail = true;
+        assertThrows(IOException.class, repo::load);
+        assertEquals(untouched, disk.document);
+
+        disk.fail = false;
+        WorkspaceLibrary migrated = repo.load();
+        assertFalse(migrated.current.style.railHidden);
+        assertFalse(migrated.saved.get(0).style.railHidden);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        WorkspaceDefinition hiddenCurrent = migrated.current.withStyle(migrated.current.style.withRailHidden(true));
+        repo.saveCurrent(hiddenCurrent);
+        WorkspaceLibrary reloaded = new WorkspaceRepository(disk).load();
+        assertTrue(reloaded.current.style.railHidden);
+        assertFalse(reloaded.saved.get(0).style.railHidden);
+
+        JSONObject missingField = new JSONObject(disk.document);
+        missingField.getJSONObject("current").getJSONObject("style").remove("railHidden");
+        JSONObject wrongType = new JSONObject(disk.document);
+        wrongType.getJSONObject("current").getJSONObject("style").put("railHidden", "yes");
+        for (String malformed : Arrays.asList(missingField.toString(), wrongType.toString())) {
+            Disk bad = new Disk();
+            bad.document = malformed;
+            assertThrows(IOException.class, new WorkspaceRepository(bad)::load);
+            assertEquals(malformed, bad.document);
+            assertEquals(0, bad.writes);
+        }
+    }
+
     @Test public void schemaThirteenMigratesMenuPreferencesToDefaultsWithoutLosingData() throws Exception {
         Disk disk = new Disk();
         WorkspaceLibrary initial = codec.migrateLegacy(disk.legacy)
@@ -419,7 +499,7 @@ public class WorkspaceRepositoryTest {
         disk.fail = false;
         WorkspaceLibrary migrated = repo.load();
         assertEquals(MenuPreferences.DEFAULT, migrated.menuPreferences);
-        assertTrue(migrated.menuPreferences.railKeepActive);
+        assertFalse(migrated.menuPreferences.railKeepActive);
         assertFalse(migrated.menuPreferences.workspaceFullscreen);
         assertFalse(migrated.menuPreferences.parallelMode);
         assertTrue(migrated.menuPreferences.touchGesturesEnabled);
@@ -513,14 +593,14 @@ public class WorkspaceRepositoryTest {
         WorkspaceDefinition current = repo.load().current;
         WorkspaceDefinition saved = repo.saveAs(current, "办公组合");
 
-        MenuPreferences custom = new MenuPreferences(false, true, true, false);
+        MenuPreferences custom = new MenuPreferences(true, true, true, false);
         WorkspaceLibrary updated = repo.setMenuPreferences(custom);
         assertSame(current, updated.current);
         assertSame(saved, updated.saved.get(0));
         assertEquals(custom, updated.menuPreferences);
 
         int writes = disk.writes;
-        assertSame(updated, repo.setMenuPreferences(new MenuPreferences(false, true, true, false)));
+        assertSame(updated, repo.setMenuPreferences(new MenuPreferences(true, true, true, false)));
         assertEquals(writes, disk.writes);
 
         WorkspaceDraft draft = new WorkspaceDraft(current);
@@ -535,7 +615,7 @@ public class WorkspaceRepositoryTest {
 
         WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
         assertEquals(custom, reopened.menuPreferences);
-        assertFalse(reopened.menuPreferences.railKeepActive);
+        assertTrue(reopened.menuPreferences.railKeepActive);
         assertTrue(reopened.menuPreferences.workspaceFullscreen);
         assertTrue(reopened.menuPreferences.parallelMode);
         assertFalse(reopened.menuPreferences.touchGesturesEnabled);
@@ -612,6 +692,124 @@ public class WorkspaceRepositoryTest {
         JSONObject corrupt = new JSONObject(disk.document);
         corrupt.getJSONObject("current").getJSONObject("style").put("phoneRailPosition", "unknown");
         assertThrows(IOException.class, () -> codec.decode(corrupt.toString()));
+    }
+
+    @Test public void migratesUpstreamAndPreviewRailSettingsWithoutLosingSavedLayouts() throws Exception {
+        JSONObject source = new JSONObject(codec.encode(codec.migrateLegacy("[]")));
+        JSONObject saved = new JSONObject(source.getJSONObject("current").toString()).put("id", "saved-rail");
+        source.getJSONArray("saved").put(saved);
+        for (int version : new int[]{17, 20}) {
+            JSONObject upstream = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(source.toString()), version);
+            upstream.getJSONObject("current").getJSONObject("style").put("topRailInPhonePortrait", false);
+            JSONObject savedStyle = upstream.getJSONArray("saved").getJSONObject(0).getJSONObject("style");
+            if (version == 20) savedStyle.put("railHidden", true);
+            upstream.getJSONObject("menuPreferences").put("railKeepActive", true);
+            WorkspaceLibrary migrated = codec.decode(upstream.toString());
+            assertEquals(WorkspaceStyle.PhoneRailPosition.SIDE, migrated.current.style.phoneRailPosition);
+            assertEquals(WorkspaceStyle.PhoneRailPosition.TOP, migrated.saved.get(0).style.phoneRailPosition);
+            assertEquals(version == 20, migrated.saved.get(0).style.railHidden);
+            assertTrue(migrated.menuPreferences.railKeepActive);
+        }
+        JSONObject preview = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(source, 17);
+        for (JSONObject definition : Arrays.asList(preview.getJSONObject("current"), preview.getJSONArray("saved").getJSONObject(0))) {
+            definition.getJSONObject("style").remove("topRailInPhonePortrait");
+        }
+        preview.getJSONObject("current").getJSONObject("style").put("phoneRailPosition", "BOTTOM");
+        preview.getJSONArray("saved").getJSONObject(0).getJSONObject("style").put("phoneRailPosition", "SIDE");
+        preview.getJSONObject("menuPreferences").put("railKeepActive", true);
+        WorkspaceLibrary reloaded = codec.decode(codec.encode(codec.decode(preview.toString())));
+        assertEquals(WorkspaceStyle.PhoneRailPosition.BOTTOM, reloaded.current.style.phoneRailPosition);
+        assertEquals(WorkspaceStyle.PhoneRailPosition.SIDE, reloaded.saved.get(0).style.phoneRailPosition);
+        assertFalse(reloaded.menuPreferences.railKeepActive);
+        assertEquals(WorkspaceStyle.PhoneRailPosition.BOTTOM, reloaded.current.style.withRailHidden(true).withRailHidden(false).phoneRailPosition);
+    }
+
+    @Test public void schema17MigratesReloadPolicyToKeepRunningPersistsAndIsolatesSavedRecipes() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        String encoded = codec.encode(seed);
+        JSONObject schema17 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(encoded), 17);
+        assertFalse(schema17.has("reloadAppPolicy"));
+
+        Disk disk = new Disk();
+        disk.document = schema17.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary migrated = repo.load();
+        assertEquals(ReloadAppPolicy.KEEP_RUNNING, migrated.reloadAppPolicy);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        WorkspaceDefinition saved = repo.saveAs(migrated.current, "固定组合");
+        WorkspaceDefinition filtered = repo.prepareReloadDraft(Collections.singleton("0/b"));
+        assertEquals(1, filtered.cards.size());
+        assertEquals("b/b.Main", filtered.cards.get(0).apps.get(0).component);
+        // Saved recipe stays completely untouched.
+        assertEquals(2, repo.load().saved.get(0).cards.size());
+        assertEquals(saved.id, repo.load().saved.get(0).id);
+
+        repo.setReloadAppPolicy(ReloadAppPolicy.START_EMPTY);
+        assertEquals(ReloadAppPolicy.START_EMPTY, new WorkspaceRepository(disk).load().reloadAppPolicy);
+        String beforeFailedPrepare = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.prepareReloadDraft(Collections.singleton("0/b")));
+        assertEquals(beforeFailedPrepare, disk.document);
+        assertEquals(1, repo.load().current.cards.size());
+
+        disk.fail = false;
+        WorkspaceDefinition emptied = repo.prepareReloadDraft(Collections.singleton("0/b"));
+        assertTrue(emptied.cards.isEmpty());
+        assertEquals(2, new WorkspaceRepository(disk).load().saved.get(0).cards.size());
+
+        String committed = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setReloadAppPolicy(ReloadAppPolicy.RESTORE_LAST));
+        assertEquals(committed, disk.document);
+
+        disk.fail = false;
+        repo.setReloadAppPolicy(ReloadAppPolicy.RESTORE_LAST);
+        assertEquals(ReloadAppPolicy.RESTORE_LAST, new WorkspaceRepository(disk).load().reloadAppPolicy);
+    }
+
+    @Test public void invalidReloadAppPolicyKeepsOriginalConfiguration() throws Exception {
+        String valid = codec.encode(codec.migrateLegacy("[]"));
+        JSONObject missing = new JSONObject(valid);
+        missing.remove("reloadAppPolicy");
+        for (String malformed : Arrays.asList(
+                missing.toString(),
+                new JSONObject(valid).put("reloadAppPolicy", "SYNC_ALL").toString(),
+                new JSONObject(valid).put("reloadAppPolicy", 1).toString())) {
+            Disk disk = new Disk();
+            disk.document = malformed;
+            WorkspaceRepository repo = new WorkspaceRepository(disk);
+            assertThrows(IOException.class, repo::load);
+            assertThrows(IOException.class, () -> repo.setReloadAppPolicy(ReloadAppPolicy.START_EMPTY));
+            assertEquals(malformed, disk.document);
+            assertEquals(0, disk.writes);
+        }
+    }
+
+    @Test public void schema18MigratesKeepScreenOnToDisabledAndPersistsChanges() throws Exception {
+        String encoded = codec.encode(codec.migrateLegacy("[]"));
+        JSONObject schema18 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(encoded), 18);
+        assertFalse(schema18.getJSONObject("menuPreferences").has("keepScreenOn"));
+        Disk disk = new Disk();
+        disk.document = schema18.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary migrated = repo.load();
+        assertFalse(migrated.menuPreferences.keepScreenOn);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        repo.setMenuPreferences(migrated.menuPreferences.withKeepScreenOn(true));
+        WorkspaceLibrary persisted = new WorkspaceRepository(disk).load();
+        assertTrue(persisted.menuPreferences.keepScreenOn);
+
+        JSONObject missingField = new JSONObject(disk.document);
+        missingField.getJSONObject("menuPreferences").remove("keepScreenOn");
+        disk.document = missingField.toString();
+        assertThrows(IOException.class, () -> new WorkspaceRepository(disk).load());
+
+        JSONObject wrongType = new JSONObject(encoded);
+        wrongType.getJSONObject("menuPreferences").put("keepScreenOn", "yes");
+        disk.document = wrongType.toString();
+        assertThrows(IOException.class, () -> new WorkspaceRepository(disk).load());
     }
 
     private WorkspaceStyle withCardMode(WorkspaceStyle value,int mode){

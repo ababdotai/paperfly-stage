@@ -9,9 +9,12 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import cn.paperfly.workbench.model.DraftReloadFilter;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Shell-side adapter. No arbitrary intents, task IDs or commands are accepted from the client. */
 @SuppressLint({"PrivateApi","BlockedPrivateApi"})
@@ -54,6 +57,34 @@ final class RecentTaskAccess {
         }catch(Exception|LinkageError error){result.putString("detail","无法读取最近应用，请重试或继续上次工作台");}
         return result;
     }
+
+    /**
+     * Query genuinely alive standard root tasks (main user + verified clone profiles).
+     * Tasks removed via Recents swipe / clear-all / force-stop disappear from live roots.
+     */
+    Bundle runningBackgroundApps(CloneApplications cloneApps) {
+        Bundle result = new Bundle();
+        try {
+            checkUser();
+            LiveTaskCompat tasks = LiveTaskCompat.connect();
+            Set<String> keys = new LinkedHashSet<>();
+            for (LiveTaskCompat.RunningTask task : tasks.runningTasks()) {
+                if (task.activityType != 1) continue; // ACTIVITY_TYPE_STANDARD only
+                if (task.userId != ownerUser && (cloneApps == null || !cloneApps.isCloneUser(task.userId))) {
+                    continue;
+                }
+                String pkg = task.packageName;
+                if ("cn.paperfly.workbench".equals(pkg) || "com.android.systemui".equals(pkg)) continue;
+                keys.add(DraftReloadFilter.appKey(task.userId, pkg));
+            }
+            result.putBoolean("success", true);
+            result.putStringArrayList("keys", new ArrayList<>(keys));
+        } catch (Exception | LinkageError error) {
+            result.putString("detail", "无法读取运行中的后台应用");
+            android.util.Log.w("WorkbenchLive", "Unable to query running background apps", error);
+        }
+        return result;
+    }
     /** Resolve again immediately before use: client-supplied/stale task IDs never cross the boundary. */
     int resumeOnDisplay(ComponentName component,int display)throws Exception{
         return resumeOnDisplay(component,display,null);
@@ -90,8 +121,9 @@ final class RecentTaskAccess {
             throws ReflectiveOperationException {
         List<LiveLaunchPolicy.RootSnapshot> snapshots = new ArrayList<>(liveRoots.size());
         for (LiveTaskCompat.Root root : liveRoots) {
-            boolean isolated = TaskTransactionBridge.isIsolatedTarget(root.id, id, root.displayId,
-                    root.userId, targetUser, root.activityType(), root.windowingMode(), root.children())
+            boolean isolated = LiveLaunchPolicy.isIsolatedResumeTarget(root.id, id, root.displayId,
+                    root.userId, targetUser, root.activityType(), root.windowingMode(),
+                    root.windowingModeName(), root.children())
                     && root.baseActivity != null && component.getPackageName().equals(root.baseActivity.getPackageName());
             snapshots.add(new LiveLaunchPolicy.RootSnapshot(
                     root.id,
@@ -111,8 +143,9 @@ final class RecentTaskAccess {
         LiveTaskCompat.Root standalone = null;
         for (LiveTaskCompat.Root root : liveRoots) {
             if (root.id != id) continue;
-            if (standalone != null || !TaskTransactionBridge.isIsolatedTarget(root.id, id, root.displayId,
-                    root.userId, targetUser, root.activityType(), root.windowingMode(), root.children())
+            if (standalone != null || !LiveLaunchPolicy.isIsolatedResumeTarget(root.id, id, root.displayId,
+                    root.userId, targetUser, root.activityType(), root.windowingMode(),
+                    root.windowingModeName(), root.children())
                     || root.baseActivity == null || !component.getPackageName().equals(root.baseActivity.getPackageName())) {
                 return null;
             }
@@ -213,6 +246,9 @@ final class RecentTaskAccess {
         int id = source.id;
         Object token=source.token;
         if(token==null)throw new IllegalStateException("后台任务令牌不可用");
+        String sourceModeName = source.windowingModeName();
+        boolean resetMagicWindowMode = LiveLaunchPolicy.isVendorMagicWindowMode(
+                source.windowingMode(), sourceModeName);
         LiveTaskTransaction transactions = new LiveTaskTransaction();
         boolean moveThroughDisplay=area==null||requireEmpty||LiveCanvasPolicy.lenovoY700Gen4OnApi36(
                 Build.MANUFACTURER,Build.DEVICE,Build.VERSION.SDK_INT);
@@ -245,6 +281,19 @@ final class RecentTaskAccess {
                         if (area != null) area.attach(token);
                     }
                 }else area.attach(token);
+                if (resetMagicWindowMode) {
+                    try {
+                        Object resetTx = transactions.create();
+                        transactions.setWindowingModeIfSupported(
+                                resetTx, token, LiveLaunchPolicy.WINDOWING_MODE_UNDEFINED);
+                        transactions.apply(resetTx);
+                        android.util.Log.i("WorkbenchLive", "RESET_MAGIC_WINDOW task=" + id
+                                + " from=" + sourceModeName + " display=" + display);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                        android.util.Log.w("WorkbenchLive", "Unable to reset magic-window mode for task=" + id,
+                                unavailable);
+                    }
+                }
                 moved = true;
             }
             @Override public void show() throws Exception {
@@ -277,8 +326,9 @@ final class RecentTaskAccess {
         LiveTaskCompat.Root standalone = null;
         for (LiveTaskCompat.Root root : tasks.roots()) {
             if (root.id != id) continue;
-            if (standalone != null || !TaskTransactionBridge.isIsolatedTarget(root.id, id, root.displayId,
-                    root.userId, targetUser, root.activityType(), root.windowingMode(), root.children())
+            if (standalone != null || !LiveLaunchPolicy.isIsolatedResumeTarget(root.id, id, root.displayId,
+                    root.userId, targetUser, root.activityType(), root.windowingMode(),
+                    root.windowingModeName(), root.children())
                     || root.baseActivity == null || !component.getPackageName().equals(root.baseActivity.getPackageName()))
                 return null;
             standalone = root;

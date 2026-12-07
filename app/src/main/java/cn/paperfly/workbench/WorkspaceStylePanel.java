@@ -34,6 +34,7 @@ final class WorkspaceStylePanel {
         WorkbenchUi.Choices railSide=new WorkbenchUi.Choices(c,new String[]{"左侧","右侧"},value.railRight?1:0);
         railSide.setContentDescription("侧栏位置");
         box.addView(railSide);
+        Switch hideRail=WorkbenchUi.toggle(c,box,"隐藏侧栏","隐藏侧边卡片栏以扩展主应用宽度，轻点顶部「···」打开菜单",value.railHidden);
         TextView cardLabel=WorkbenchUi.text(c,"卡片样式",14,WorkbenchUi.INK);cardLabel.setPadding(WorkbenchUi.dp(c,4),WorkbenchUi.dp(c,12),0,WorkbenchUi.dp(c,8));box.addView(cardLabel);
         WorkbenchUi.Choices cards=new WorkbenchUi.Choices(c,new String[]{"默认","紧凑","仅图标"},value.cardMode);cards.setContentDescription("卡片样式");box.addView(cards);
         TextView cardHint=WorkbenchUi.text(c,"紧凑与仅图标均收窄侧栏、扩大主区；卡片间距保持一致",12,WorkbenchUi.MUTED);cardHint.setPadding(WorkbenchUi.dp(c,4),WorkbenchUi.dp(c,8),WorkbenchUi.dp(c,4),0);cardHint.setMaxLines(2);box.addView(cardHint);
@@ -50,14 +51,14 @@ final class WorkspaceStylePanel {
         dialog.action("取消",false,dialog::dismiss);dialog.action("应用",true,()->{
             boolean railRight=railSide.selected()==1;
             int selected=backgrounds.selected,rail=width.getProgress()==initialWidthProgress?value.landscapeRailDp:width.getProgress()+70;int[] colors=selected<2?new int[]{value.backgroundStart,value.backgroundMiddle,value.backgroundEnd}:PALETTES[selected-2];
-            if(selected==0&&rail==value.landscapeRailDp&&railRight==value.railRight&&positions[phoneRail.selected()]==value.phoneRailPosition&&cards.selected()==value.cardMode
+            if(selected==0&&rail==value.landscapeRailDp&&railRight==value.railRight&&positions[phoneRail.selected()]==value.phoneRailPosition&&hideRail.isChecked()==value.railHidden&&cards.selected()==value.cardMode
                     &&scale.getProgress()+60==Math.round(value.primaryScale*100)&&aspect.selected()==initialAspect){
                 dialog.runAfterDismiss(()->apply.accept(value,parallel));
                 return;
             }
             WorkspaceStyle changed=new WorkspaceStyle(colors[0],colors[1],colors[2],rail==value.landscapeRailDp?value.portraitRailDp:Math.max(70,Math.round(rail*.59f)),rail,
                     rail==value.landscapeRailDp?value.maxRailFraction:Math.max(.35f,value.maxRailFraction),railRight,cards.selected(),(scale.getProgress()+60)/100f,
-                    selected==0?value.backgroundUri:"",aspects[aspect.selected()],selected==1||(selected==0&&value.wallpaperBackground),positions[phoneRail.selected()]);
+                    selected==0?value.backgroundUri:"",aspects[aspect.selected()],selected==1||(selected==0&&value.wallpaperBackground),positions[phoneRail.selected()],hideRail.isChecked());
             dialog.runAfterDismiss(()->apply.accept(changed,parallel));
         });show.accept(dialog);
     }

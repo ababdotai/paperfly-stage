@@ -4,6 +4,8 @@ import org.json.*;
 public final class LegacyWorkspaceFixture {
  public static JSONObject downgrade(JSONObject root,int version)throws Exception{
   root.put("schemaVersion",version);
+  if(version<19&&root.has("menuPreferences"))root.getJSONObject("menuPreferences").remove("keepScreenOn");
+  if(version<18)root.remove("reloadAppPolicy");
   if(version<15)root.remove("displayProfiles");
   if(version<14)root.remove("menuPreferences");
   if(version<12)root.remove("autoImportRecentApps");
@@ -12,9 +14,10 @@ public final class LegacyWorkspaceFixture {
  }
  private static void convert(JSONObject definition,int version)throws Exception{
   JSONObject style=definition.getJSONObject("style");
-  if(version<17){
+  if(version<20)style.remove("railHidden");
+  if(version<21){
    Object position=style.remove("phoneRailPosition");
-   if(version==16)style.put("topRailInPhonePortrait",!"SIDE".equals(position));
+   if(version>=16)style.put("topRailInPhonePortrait",!"SIDE".equals(position));
   }
   if(version<9){style.put("compactCards",style.getInt("cardMode")==1);style.remove("cardMode");}
   if(version<7)definition.remove("options");
