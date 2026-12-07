@@ -13,6 +13,8 @@ final class StageLayout {
     static final float PHONE_HORIZONTAL_RAIL_MAX_WIDTH_DP = 600f;
     static final float PHONE_LANDSCAPE_MAX_HEIGHT_DP = 500f;
     static final float PHONE_LANDSCAPE_MAX_STATUS_BAR_DP = 34f;
+    static final float PHONE_LANDSCAPE_RAIL_MAX_ASPECT_RATIO = 1.6f;
+    static final float SIDE_RAIL_MAX_ASPECT_RATIO = 1.8f;
     static final float HORIZONTAL_RAIL_MAIN_GAP_DP = 10f;
     static final float HORIZONTAL_RAIL_DOCK_GAP_DP = 8f;
     // iQOO reference: far/near vertical edges ≈ 0.917, with a shared vertical vanishing point.
@@ -214,6 +216,27 @@ final class StageLayout {
         Bounds ref = normalPrimaryCanvas();
         return ref.width() / ref.height();
     }
+    private float sideRailCardRatio() {
+        float ratio = railCardRatio();
+        float maxRatio = phoneLandscape() ? PHONE_LANDSCAPE_RAIL_MAX_ASPECT_RATIO : SIDE_RAIL_MAX_ASPECT_RATIO;
+        return Math.min(ratio, maxRatio);
+    }
+    static int railPreviewBadgeSize(float cardHeight, float density, boolean topRail) {
+        int preferred = Math.round((topRail ? 24f : 30f) * density);
+        if (cardHeight <= 0f || !Float.isFinite(cardHeight)) return Math.max(1, preferred);
+        int maxBadge = Math.max(Math.round(16f * density), Math.round(cardHeight * (topRail ? .5f : .62f)));
+        return Math.max(1, Math.min(preferred, maxBadge));
+    }
+    static float addCardCornerRadiusPx(int cardWidth, int cardHeight, float density) {
+        float minEdge = Math.max(1, Math.min(cardWidth, cardHeight));
+        return Math.min(Math.round(18f * density), minEdge * .28f);
+    }
+    static int addCardBadgeSizePx(int cardWidth, int cardHeight, float density) {
+        int preferred = Math.round(38f * density);
+        int minEdge = Math.max(1, Math.min(cardWidth, cardHeight));
+        int maxDiameter = Math.max(1, Math.round(minEdge * .68f));
+        return Math.max(1, Math.min(preferred, maxDiameter));
+    }
     private Bounds normalPrimaryCanvas() {
         Bounds result;
         if (horizontalRail()) {
@@ -244,7 +267,7 @@ final class StageLayout {
             float railW=style.railHidden?baseRailWidthFor(width,height,density,style):railWidth();
             return Math.max(1,Math.min(dp(56),railW-gap()));
         }
-        float ratio=railCardRatio();
+        float ratio=sideRailCardRatio();
         float available=baseRailWidthFor(width,height,density,style)-gap();
         float referenceHeight=railHeight();
         if(railReferenceHeight>0&&Float.isFinite(railReferenceHeight)){
@@ -259,6 +282,7 @@ final class StageLayout {
         return style.cardMode==WorkspaceStyle.CARDS_COMPACT?Math.max(1,height*.82f):height;
     }
     float clampOffset(float offset) { return RailLayout.clamp(offset, railEntries(), railItem(), railViewport()); }
+    boolean railScrollable() { return RailLayout.maxOffset(railEntries(), railItem(), railViewport()) > 0.5f; }
 
     Bounds member(Bounds card, int index, int count, float firstWeight, int axis) {
         return PaneLayout.member(card, index, count, firstWeight, axis == 0 ? (portrait() ? 2 : 1) : axis, dp(4));
@@ -358,7 +382,7 @@ final class StageLayout {
                     Math.max(rail + margin + 1, width - margin),
                     Math.max(verticalMargin + 1, height - verticalMargin));
         }
-        float ratio=railCardRatio();
+        float ratio=sideRailCardRatio();
         float h=railCardHeight(),w=style.cardMode==WorkspaceStyle.CARDS_ICONS?h:h*ratio,x=style.railHidden?-w:(rail+gap-w)/2;
         float y = top + railItemStart(slot, railOffset);
         return new Bounds(x, y, x + w, y + h);
@@ -384,6 +408,16 @@ final class StageLayout {
         }
     }
 
+    static boolean needsCoverCrop(float targetWidth, float targetHeight, int canvasWidth, int canvasHeight) {
+        if (targetWidth <= 0f || targetHeight <= 0f || canvasWidth <= 0 || canvasHeight <= 0) {
+            return false;
+        }
+        float sx = targetWidth / canvasWidth;
+        float sy = targetHeight / canvasHeight;
+        float maxScale = Math.max(sx, sy);
+        return maxScale > 0f && Math.abs(sx - sy) > 0.02f * maxScale;
+    }
+
     /**
      * Computes a local content transform inside a non-uniformly scaled card so that a canvas
      * from the previous orientation renders cleanly without stretching:
@@ -392,15 +426,11 @@ final class StageLayout {
      *   and centers vertically over the card surface so wide content is not zoomed into a narrow slice.
      */
     static CoverCrop coverCrop(float targetWidth, float targetHeight, int canvasWidth, int canvasHeight) {
-        if (targetWidth <= 0f || targetHeight <= 0f || canvasWidth <= 0 || canvasHeight <= 0) {
+        if (!needsCoverCrop(targetWidth, targetHeight, canvasWidth, canvasHeight)) {
             return CoverCrop.IDENTITY;
         }
         float sx = targetWidth / canvasWidth;
         float sy = targetHeight / canvasHeight;
-        float maxScale = Math.max(sx, sy);
-        if (maxScale <= 0f || Math.abs(sx - sy) <= 0.02f * maxScale) {
-            return CoverCrop.IDENTITY;
-        }
         if (sx >= sy) {
             float my = sx / sy;
             return new CoverCrop(1f, my, 0f, 0f, true);

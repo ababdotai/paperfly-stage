@@ -694,6 +694,32 @@ public class WorkspaceRepositoryTest {
         assertThrows(IOException.class, () -> codec.decode(corrupt.toString()));
     }
 
+    @Test public void bothSchema21FormatsMigrateCurrentAndSavedRailPositions() throws Exception {
+        JSONObject preview = new JSONObject(codec.encode(codec.migrateLegacy("[]")));
+        JSONObject current = preview.getJSONObject("current");
+        JSONObject saved = new JSONObject(current.toString()).put("id", "saved-rail");
+        current.getJSONObject("style").put("phoneRailPosition", "BOTTOM");
+        saved.getJSONObject("style").put("phoneRailPosition", "SIDE").put("railHidden", true);
+        preview.getJSONArray("saved").put(saved);
+
+        JSONObject upstream = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(preview.toString()), 21);
+        upstream.getJSONObject("menuPreferences").put("powerOverlay", true);
+        preview.put("schemaVersion", 21).getJSONObject("menuPreferences").remove("powerOverlay");
+
+        for (JSONObject old : Arrays.asList(preview, upstream)) {
+            Disk disk = new Disk();
+            disk.document = old.toString();
+            new WorkspaceRepository(disk).load();
+            assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+            WorkspaceLibrary restored = new WorkspaceRepository(disk).load();
+            assertEquals(old == preview ? WorkspaceStyle.PhoneRailPosition.BOTTOM : WorkspaceStyle.PhoneRailPosition.TOP,
+                    restored.current.style.phoneRailPosition);
+            assertEquals(WorkspaceStyle.PhoneRailPosition.SIDE, restored.saved.get(0).style.phoneRailPosition);
+            assertTrue(restored.saved.get(0).style.railHidden);
+            assertEquals(old == upstream, restored.menuPreferences.powerOverlay);
+        }
+    }
+
     @Test public void migratesUpstreamAndPreviewRailSettingsWithoutLosingSavedLayouts() throws Exception {
         JSONObject source = new JSONObject(codec.encode(codec.migrateLegacy("[]")));
         JSONObject saved = new JSONObject(source.getJSONObject("current").toString()).put("id", "saved-rail");
@@ -808,6 +834,32 @@ public class WorkspaceRepositoryTest {
 
         JSONObject wrongType = new JSONObject(encoded);
         wrongType.getJSONObject("menuPreferences").put("keepScreenOn", "yes");
+        disk.document = wrongType.toString();
+        assertThrows(IOException.class, () -> new WorkspaceRepository(disk).load());
+    }
+
+    @Test public void schema20MigratesPowerOverlayToDisabledAndPersistsChanges() throws Exception {
+        String encoded = codec.encode(codec.migrateLegacy("[]"));
+        JSONObject schema20 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(encoded), 20);
+        assertFalse(schema20.getJSONObject("menuPreferences").has("powerOverlay"));
+        Disk disk = new Disk();
+        disk.document = schema20.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary migrated = repo.load();
+        assertFalse(migrated.menuPreferences.powerOverlay);
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        repo.setMenuPreferences(migrated.menuPreferences.withPowerOverlay(true));
+        WorkspaceLibrary persisted = new WorkspaceRepository(disk).load();
+        assertTrue(persisted.menuPreferences.powerOverlay);
+
+        JSONObject missingField = new JSONObject(disk.document);
+        missingField.getJSONObject("menuPreferences").remove("powerOverlay");
+        disk.document = missingField.toString();
+        assertThrows(IOException.class, () -> new WorkspaceRepository(disk).load());
+
+        JSONObject wrongType = new JSONObject(encoded);
+        wrongType.getJSONObject("menuPreferences").put("powerOverlay", "yes");
         disk.document = wrongType.toString();
         assertThrows(IOException.class, () -> new WorkspaceRepository(disk).load());
     }

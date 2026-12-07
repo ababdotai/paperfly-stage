@@ -26,33 +26,37 @@ import java.util.UUID;
 
 /** Versioned local format. New fields require a schema migration, not silent fallback. */
 public final class WorkspaceCodec {
-    public static final int SCHEMA_VERSION = 21;
+    public static final int SCHEMA_VERSION = 22;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         try {
             JSONObject root = new JSONObject(json);
             int version = root.getInt("schemaVersion");
             if (version < 1 || version > SCHEMA_VERSION) throw new IOException("工作台数据版本不受支持，请使用对应版本的 App");
+            JSONObject current = root.getJSONObject("current");
+            // Both v17 and v21 were used independently by upstream and older PR builds.
+            boolean previewRailFormat = (version == 17 || version == 21) && current.getJSONObject("style").has("phoneRailPosition");
+            boolean hasRailPosition = version >= 22 || previewRailFormat;
+            boolean hasPowerOverlay = version >= 21 && !previewRailFormat;
             List<WorkspaceDefinition> saved = new ArrayList<>();
             JSONArray items = root.getJSONArray("saved");
-            for (int i = 0; i < items.length(); i++) saved.add(readDefinition(items.getJSONObject(i),version));
+            for (int i = 0; i < items.length(); i++) saved.add(readDefinition(items.getJSONObject(i), version, hasRailPosition));
             Map<String, WorkspaceLibrary.PortraitChoice> choices = version >= 11
                     ? readPortraitChoices(root.getJSONObject("portraitChoices")) : Collections.emptyMap();
             Object autoImport = version >= 12 ? root.get("autoImportRecentApps") : false;
             if (!(autoImport instanceof Boolean)) throw new IllegalArgumentException("Invalid automatic import setting");
             MenuPreferences menuPreferences = version >= 14
-                    ? readMenuPreferences(root.getJSONObject("menuPreferences"), version) : MenuPreferences.DEFAULT;
+                    ? readMenuPreferences(root.getJSONObject("menuPreferences"), version, hasPowerOverlay) : MenuPreferences.DEFAULT;
             // The earlier PR test build also used v17, before upstream's keep-active migration.
-            boolean previewV17 = version == 17 && root.getJSONObject("current").getJSONObject("style").has("phoneRailPosition");
-            if (version < 17 || previewV17) menuPreferences = menuPreferences.withRailKeepActive(false);
+            if (version < 17 || (version == 17 && previewRailFormat)) menuPreferences = menuPreferences.withRailKeepActive(false);
             ReloadAppPolicy reloadAppPolicy = version >= 18
                     ? ReloadAppPolicy.valueOf(requiredString(root, "reloadAppPolicy")) : ReloadAppPolicy.DEFAULT;
             if (version >= 15) {
                 Map<String, AppDisplayProfile> profiles = readDisplayProfiles(root.getJSONObject("displayProfiles"));
-                return new WorkspaceLibrary(readDefinition(root.getJSONObject("current"), version), saved, choices,
+                return new WorkspaceLibrary(readDefinition(current, version, hasRailPosition), saved, choices,
                         (Boolean) autoImport, menuPreferences, profiles, reloadAppPolicy);
             }
-            return new WorkspaceLibrary(readDefinition(root.getJSONObject("current"),version), saved, choices,
+            return new WorkspaceLibrary(readDefinition(current, version, hasRailPosition), saved, choices,
                     (Boolean) autoImport, menuPreferences);
         } catch (JSONException | IllegalArgumentException error) {
             throw new IOException("工作台配置无法读取，原文件已保留", error);
@@ -83,13 +87,14 @@ public final class WorkspaceCodec {
         } catch (JSONException error) { throw new IOException("工作台配置无法保存", error); }
     }
 
-    private MenuPreferences readMenuPreferences(JSONObject value, int version) throws JSONException {
+    private MenuPreferences readMenuPreferences(JSONObject value, int version, boolean hasPowerOverlay) throws JSONException {
         return new MenuPreferences(
                 requiredBoolean(value, "railKeepActive"),
                 requiredBoolean(value, "workspaceFullscreen"),
                 requiredBoolean(value, "parallelMode"),
                 requiredBoolean(value, "touchGesturesEnabled"),
-                version >= 19 && requiredBoolean(value, "keepScreenOn"));
+                version >= 19 && requiredBoolean(value, "keepScreenOn"),
+                hasPowerOverlay && requiredBoolean(value, "powerOverlay"));
     }
 
     private JSONObject writeMenuPreferences(MenuPreferences preferences) throws JSONException {
@@ -98,7 +103,8 @@ public final class WorkspaceCodec {
                 .put("workspaceFullscreen", preferences.workspaceFullscreen)
                 .put("parallelMode", preferences.parallelMode)
                 .put("touchGesturesEnabled", preferences.touchGesturesEnabled)
-                .put("keepScreenOn", preferences.keepScreenOn);
+                .put("keepScreenOn", preferences.keepScreenOn)
+                .put("powerOverlay", preferences.powerOverlay);
     }
 
     private boolean requiredBoolean(JSONObject value, String key) throws JSONException {
@@ -145,11 +151,11 @@ public final class WorkspaceCodec {
         } catch (JSONException error) { throw new IOException("旧工作台列表无法读取，原数据已保留", error); }
     }
 
-    private WorkspaceDefinition readDefinition(JSONObject value,int version) throws JSONException {
+    private WorkspaceDefinition readDefinition(JSONObject value,int version,boolean hasRailPosition) throws JSONException {
         JSONObject style = value.getJSONObject("style");
         int cardMode=version>=9?style.getInt("cardMode"):version>=2&&style.getBoolean("compactCards")?WorkspaceStyle.CARDS_COMPACT:WorkspaceStyle.CARDS_DEFAULT;
         WorkspaceStyle.PhoneRailPosition phoneRailPosition;
-        if (version >= 21 || (version == 17 && style.has("phoneRailPosition"))) {
+        if (hasRailPosition) {
             phoneRailPosition = WorkspaceStyle.PhoneRailPosition.valueOf(requiredString(style, "phoneRailPosition"));
         } else {
             boolean top = version < 16 || requiredBoolean(style, "topRailInPhonePortrait");
