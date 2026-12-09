@@ -3,6 +3,7 @@ package cn.paperfly.workbench.data;
 import cn.paperfly.workbench.model.AppDisplayProfile;
 import cn.paperfly.workbench.model.AppTarget;
 import cn.paperfly.workbench.model.DockEntry;
+import cn.paperfly.workbench.model.ImeWidthCompatChoice;
 import cn.paperfly.workbench.model.MenuPreferences;
 import cn.paperfly.workbench.model.ReloadAppPolicy;
 import cn.paperfly.workbench.model.WorkspaceOptions;
@@ -26,7 +27,7 @@ import java.util.UUID;
 
 /** Versioned local format. New fields require a schema migration, not silent fallback. */
 public final class WorkspaceCodec {
-    public static final int SCHEMA_VERSION = 22;
+    public static final int SCHEMA_VERSION = 23;
 
     public WorkspaceLibrary decode(String json) throws IOException {
         try {
@@ -34,10 +35,11 @@ public final class WorkspaceCodec {
             int version = root.getInt("schemaVersion");
             if (version < 1 || version > SCHEMA_VERSION) throw new IOException("工作台数据版本不受支持，请使用对应版本的 App");
             JSONObject current = root.getJSONObject("current");
-            // Both v17 and v21 were used independently by upstream and older PR builds.
-            boolean previewRailFormat = (version == 17 || version == 21) && current.getJSONObject("style").has("phoneRailPosition");
-            boolean hasRailPosition = version >= 22 || previewRailFormat;
-            boolean hasPowerOverlay = version >= 21 && !previewRailFormat;
+            // Upstream and older PR builds shared these version numbers but stored different style fields.
+            boolean previewRailFormat = (version == 17 || version == 21 || version == 22) && current.getJSONObject("style").has("phoneRailPosition");
+            boolean hasRailPosition = version >= 23 || previewRailFormat;
+            boolean hasPowerOverlay = version > 21 || (version == 21 && !previewRailFormat);
+            boolean hasImeWidthCompat = version > 22 || (version == 22 && !previewRailFormat);
             List<WorkspaceDefinition> saved = new ArrayList<>();
             JSONArray items = root.getJSONArray("saved");
             for (int i = 0; i < items.length(); i++) saved.add(readDefinition(items.getJSONObject(i), version, hasRailPosition));
@@ -51,10 +53,12 @@ public final class WorkspaceCodec {
             if (version < 17 || (version == 17 && previewRailFormat)) menuPreferences = menuPreferences.withRailKeepActive(false);
             ReloadAppPolicy reloadAppPolicy = version >= 18
                     ? ReloadAppPolicy.valueOf(requiredString(root, "reloadAppPolicy")) : ReloadAppPolicy.DEFAULT;
+            Map<String, ImeWidthCompatChoice> imeWidthCompat = hasImeWidthCompat
+                    ? readImeWidthCompat(root.getJSONObject("imeWidthCompat")) : Collections.emptyMap();
             if (version >= 15) {
                 Map<String, AppDisplayProfile> profiles = readDisplayProfiles(root.getJSONObject("displayProfiles"));
                 return new WorkspaceLibrary(readDefinition(current, version, hasRailPosition), saved, choices,
-                        (Boolean) autoImport, menuPreferences, profiles, reloadAppPolicy);
+                        (Boolean) autoImport, menuPreferences, profiles, reloadAppPolicy, imeWidthCompat);
             }
             return new WorkspaceLibrary(readDefinition(current, version, hasRailPosition), saved, choices,
                     (Boolean) autoImport, menuPreferences);
@@ -77,10 +81,15 @@ public final class WorkspaceCodec {
                         .put("mode", profile.mode.name())
                         .put("scale", profile.scale.name()));
             }
+            JSONObject imeCompat = new JSONObject();
+            for (Map.Entry<String, ImeWidthCompatChoice> entry : library.imeWidthCompat.entrySet()) {
+                imeCompat.put(entry.getKey(), entry.getValue().name());
+            }
             return new JSONObject().put("schemaVersion", SCHEMA_VERSION)
                     .put("current", writeDefinition(library.current)).put("saved", saved)
                     .put("portraitChoices", choices)
                     .put("displayProfiles", profiles)
+                    .put("imeWidthCompat", imeCompat)
                     .put("autoImportRecentApps", library.autoImportRecentApps)
                     .put("reloadAppPolicy", library.reloadAppPolicy.name())
                     .put("menuPreferences", writeMenuPreferences(library.menuPreferences)).toString();
@@ -132,6 +141,15 @@ public final class WorkspaceCodec {
             profiles.put(packageName, new AppDisplayProfile(mode, scale));
         }
         return profiles;
+    }
+
+    private Map<String, ImeWidthCompatChoice> readImeWidthCompat(JSONObject value) throws JSONException {
+        Map<String, ImeWidthCompatChoice> choices = new LinkedHashMap<>();
+        for (java.util.Iterator<String> keys = value.keys(); keys.hasNext();) {
+            String packageName = keys.next();
+            choices.put(packageName, ImeWidthCompatChoice.valueOf(requiredString(value, packageName)));
+        }
+        return choices;
     }
 
     public WorkspaceLibrary migrateLegacy(String components) throws IOException {

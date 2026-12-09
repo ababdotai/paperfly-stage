@@ -720,6 +720,41 @@ public class WorkspaceRepositoryTest {
         }
     }
 
+    @Test public void bothSchema22FormatsKeepRailAndImeSettingsAcrossUpgrade() throws Exception {
+        String ime = "com.example.keyboard";
+        JSONObject preview = new JSONObject(codec.encode(codec.migrateLegacy("[]")));
+        JSONObject current = preview.getJSONObject("current");
+        current.getJSONObject("style").put("phoneRailPosition", "BOTTOM").put("railRight", true);
+        JSONObject saved = new JSONObject(current.toString()).put("id", "saved-rail");
+        saved.getJSONObject("style").put("phoneRailPosition", "SIDE").put("railHidden", true);
+        preview.getJSONArray("saved").put(saved);
+        preview.getJSONObject("menuPreferences").put("powerOverlay", true);
+
+        JSONObject upstream = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(preview.toString()), 22);
+        upstream.getJSONObject("imeWidthCompat").put(ime, "NATIVE_1_1");
+        preview.put("schemaVersion", 22).remove("imeWidthCompat");
+
+        for (JSONObject old : Arrays.asList(preview, upstream)) {
+            Disk disk = new Disk();
+            disk.document = old.toString();
+            WorkspaceRepository repo = new WorkspaceRepository(disk);
+            WorkspaceLibrary migrated = repo.load();
+            assertEquals(old == preview ? ImeWidthCompatChoice.AUTO : ImeWidthCompatChoice.NATIVE_1_1,
+                    migrated.imeWidthCompat(ime));
+            assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+            repo.setImeWidthCompat(ime, ImeWidthCompatChoice.ALIGN_WIDTH);
+
+            WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+            assertEquals(ImeWidthCompatChoice.ALIGN_WIDTH, reopened.imeWidthCompat(ime));
+            assertEquals(old == preview ? WorkspaceStyle.PhoneRailPosition.BOTTOM : WorkspaceStyle.PhoneRailPosition.TOP,
+                    reopened.current.style.phoneRailPosition);
+            assertEquals(WorkspaceStyle.PhoneRailPosition.SIDE, reopened.saved.get(0).style.phoneRailPosition);
+            assertTrue(reopened.current.style.railRight);
+            assertTrue(reopened.saved.get(0).style.railHidden);
+            assertTrue(reopened.menuPreferences.powerOverlay);
+        }
+    }
+
     @Test public void migratesUpstreamAndPreviewRailSettingsWithoutLosingSavedLayouts() throws Exception {
         JSONObject source = new JSONObject(codec.encode(codec.migrateLegacy("[]")));
         JSONObject saved = new JSONObject(source.getJSONObject("current").toString()).put("id", "saved-rail");
@@ -862,6 +897,70 @@ public class WorkspaceRepositoryTest {
         wrongType.getJSONObject("menuPreferences").put("powerOverlay", "yes");
         disk.document = wrongType.toString();
         assertThrows(IOException.class, () -> new WorkspaceRepository(disk).load());
+    }
+
+    @Test public void schema21MigratesImeWidthCompatPersistsIsolatesRecipesAndProtectsCorruptValues() throws Exception {
+        WorkspaceLibrary seed = codec.migrateLegacy("[\"a/.Main\",\"b/.Main\"]");
+        WorkspaceDefinition savedRecipe = seed.current.named("saved-ime", "办公");
+        String encoded = codec.encode(seed.withSaved(Collections.singletonList(savedRecipe)));
+        JSONObject schema21 = cn.paperfly.workbench.LegacyWorkspaceFixture.downgrade(new JSONObject(encoded), 21);
+        assertFalse(schema21.has("imeWidthCompat"));
+
+        Disk disk = new Disk();
+        disk.document = schema21.toString();
+        WorkspaceRepository repo = new WorkspaceRepository(disk);
+        WorkspaceLibrary migrated = repo.load();
+        assertTrue(migrated.imeWidthCompat.isEmpty());
+        assertEquals(cn.paperfly.workbench.model.ImeWidthCompatChoice.AUTO,
+                migrated.imeWidthCompat("com.baidu.input_hihonor"));
+        assertEquals(WorkspaceCodec.SCHEMA_VERSION, new JSONObject(disk.document).getInt("schemaVersion"));
+
+        WorkspaceLibrary updated = repo.setImeWidthCompat(
+                "com.samsung.android.honeyboard", cn.paperfly.workbench.model.ImeWidthCompatChoice.ALIGN_WIDTH);
+        assertEquals(savedRecipe.id, updated.saved.get(0).id);
+        assertEquals(2, updated.saved.get(0).cards.size());
+        repo.setImeWidthCompat("com.baidu.input_hihonor", cn.paperfly.workbench.model.ImeWidthCompatChoice.NATIVE_1_1);
+
+        WorkspaceLibrary reopened = new WorkspaceRepository(disk).load();
+        assertEquals(cn.paperfly.workbench.model.ImeWidthCompatChoice.ALIGN_WIDTH,
+                reopened.imeWidthCompat("com.samsung.android.honeyboard"));
+        assertEquals(cn.paperfly.workbench.model.ImeWidthCompatChoice.NATIVE_1_1,
+                reopened.imeWidthCompat("com.baidu.input_hihonor"));
+        assertEquals(cn.paperfly.workbench.model.ImeWidthCompatChoice.AUTO,
+                reopened.imeWidthCompat("com.tencent.wetype"));
+
+        // Write failure retains previous committed state and allows retry.
+        String committed = disk.document;
+        disk.fail = true;
+        assertThrows(IOException.class, () -> repo.setImeWidthCompat(
+                "com.samsung.android.honeyboard", cn.paperfly.workbench.model.ImeWidthCompatChoice.AUTO));
+        assertEquals(committed, disk.document);
+        disk.fail = false;
+
+        // Setting back to AUTO removes the entry from storage cleanly.
+        repo.setImeWidthCompat("com.samsung.android.honeyboard", cn.paperfly.workbench.model.ImeWidthCompatChoice.AUTO);
+        WorkspaceLibrary reset = new WorkspaceRepository(disk).load();
+        assertFalse(reset.imeWidthCompat.containsKey("com.samsung.android.honeyboard"));
+        assertEquals(cn.paperfly.workbench.model.ImeWidthCompatChoice.NATIVE_1_1,
+                reset.imeWidthCompat("com.baidu.input_hihonor"));
+
+        // Invalid or missing imeWidthCompat in schema 22 must fail without overwriting original data.
+        String validDoc = disk.document;
+        JSONObject missing = new JSONObject(validDoc);
+        missing.remove("imeWidthCompat");
+        for (String malformed : Arrays.asList(
+                missing.toString(),
+                new JSONObject(validDoc).put("imeWidthCompat", "ALIGN_WIDTH").toString(),
+                new JSONObject(validDoc).put("imeWidthCompat", new JSONObject().put("com.example.ime", "BOGUS")).toString(),
+                new JSONObject(validDoc).put("imeWidthCompat", new JSONObject().put("com.example.ime", 1)).toString(),
+                new JSONObject(validDoc).put("imeWidthCompat", new JSONObject().put("bad/.pkg", "ALIGN_WIDTH")).toString())) {
+            Disk corruptDisk = new Disk();
+            corruptDisk.document = malformed;
+            WorkspaceRepository corruptRepo = new WorkspaceRepository(corruptDisk);
+            assertThrows(IOException.class, corruptRepo::load);
+            assertEquals(malformed, corruptDisk.document);
+            assertEquals(0, corruptDisk.writes);
+        }
     }
 
     private WorkspaceStyle withCardMode(WorkspaceStyle value,int mode){
