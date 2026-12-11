@@ -1,6 +1,6 @@
 package cn.paperfly.workbench;
 
-/** Distinguishes card taps, vertical browsing, direct inward merges and horizontal dismissal. */
+/** Locks each gesture to browsing or sorting along the rail, or merging and dismissing across it. */
 final class RailGesture {
     static final int NONE = 0, HORIZONTAL = 1, VERTICAL = 2;
     private static final int VELOCITY_SAMPLES = 12;
@@ -15,6 +15,7 @@ final class RailGesture {
     private boolean hasTimestamps;
     float dx, dy;
     int axis;
+    private int reorderStart, reorderTarget;
 
     RailGesture(float slop) { this.slop = slop; }
 
@@ -27,6 +28,7 @@ final class RailGesture {
         dx = dy = 0f;
         lockDx = lockDy = 0f;
         axis = NONE;
+        clearReorder();
         lockedDirection = 0;
         sampleCount = 0;
         sampleHead = 0;
@@ -65,6 +67,7 @@ final class RailGesture {
         if (axis != NONE) return;
         float adx = Math.abs(dx), ady = Math.abs(dy);
         if (Math.max(adx, ady) <= slop) return;
+        if (reorderStart > 0) canScroll = true; // Prefer the dominant axis after a long press.
         if (horizontalRail) {
             if (canScroll) {
                 if (ady > adx * 1.05f || (Math.hypot(adx, ady) > slop * 2f && ady > adx)) axis = VERTICAL;
@@ -90,6 +93,35 @@ final class RailGesture {
             lockedDirection = dy < 0f ? -1 : 1;
         }
     }
+
+    void armReorder(int slot) {
+        reorderStart = slot;
+        reorderTarget = 0;
+    }
+
+    int reorderTarget() { return reorderTarget; }
+
+    // Slot zero belongs to the primary card. The trailing add button is outside the session.
+    boolean updateReorder(boolean horizontal, float spacing, int count, float scrolled) {
+        if (reorderStart <= 0 || reorderStart >= count || spacing <= 0
+                || axis != (horizontal ? HORIZONTAL : VERTICAL)) return false;
+        float distance = (horizontal ? dx : dy) + scrolled;
+        int steps = Math.round(Math.abs(distance) / spacing);
+        int target = reorderStart + (distance < 0 ? -steps : steps);
+        reorderTarget = Math.max(1, Math.min(count - 1, target));
+        return true;
+    }
+
+    // Only neighbours yield while dragging. The selected card follows the pointer from its
+    // original slot, and the workspace order is updated once, on release.
+    int previewSlot(int slot) {
+        if (reorderTarget == 0) return slot;
+        if (slot > reorderStart && slot <= reorderTarget) return slot - 1;
+        if (slot < reorderStart && slot >= reorderTarget) return slot + 1;
+        return slot;
+    }
+
+    void clearReorder() { reorderStart = reorderTarget = 0; }
 
     float dragDx() { return axis == HORIZONTAL ? dx - lockDx : 0f; }
 

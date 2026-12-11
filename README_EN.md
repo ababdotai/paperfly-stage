@@ -85,6 +85,7 @@ The Dock can be hidden or set to auto-hide, and frequently used toggles (**Keep 
 Under **Appearance & Scale**, choose **Bottom**, **Top**, or **Side** for narrow portrait screens. New workspaces default to Bottom. Existing workspaces retain their previous position.
 
 - Swipe along a horizontal rail to browse cards. Tap a card to switch apps, drag it toward the main app to split the view, or swipe outward to dismiss it.
+- Long-press a card and drag left or right on a top or bottom rail, or up or down on a side rail. Hold near the edge to scroll. Release to save the order.
 - The menu and Dock buttons stay at the left end of either horizontal rail. Opening the Dock lifts the bottom rail above it.
 - Landscape and wider screens use the side rail. Choose **Left** or **Right** independently, or hide the rail and use the top menu handle to show it again.
 

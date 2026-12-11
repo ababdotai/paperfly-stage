@@ -1,4 +1,5 @@
 package cn.paperfly.workbench;
+import cn.paperfly.workbench.model.WorkspaceStyle;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -202,5 +203,80 @@ public final class RailGestureTest {
         assertEquals(RailGesture.VERTICAL, topFlick.axis);
         assertTrue(topFlick.velocityY() < -2000f);
         assertTrue(topFlick.dismissHorizontalRail(360, 100, 0, false, 650));
+    }
+
+    @Test public void allRailsReorderAtHalfACardInAllStyles() {
+        for (WorkspaceStyle.PhoneRailPosition position : WorkspaceStyle.PhoneRailPosition.values()) {
+            for (int mode : new int[]{WorkspaceStyle.CARDS_DEFAULT, WorkspaceStyle.CARDS_COMPACT, WorkspaceStyle.CARDS_ICONS}) {
+                WorkspaceStyle style = new WorkspaceStyle(0,0,0,112,190,.19f,false,mode,1f,"",0,true,position);
+                StageLayout layout = new StageLayout(1080,2400,2.625f,false,5,style);
+                boolean horizontal = layout.horizontalRail();
+                assertEquals(position != WorkspaceStyle.PhoneRailPosition.SIDE, horizontal);
+                float spacing = layout.railItem();
+                StageLayout.Bounds first = layout.target(1,0), second = layout.target(2,0);
+                assertEquals(spacing, horizontal ? second.left-first.left : second.top-first.top, .01f);
+                for (int direction : new int[]{-1,1}) {
+                    RailGesture g = new RailGesture(8);
+                    g.begin(0,0);
+                    g.armReorder(2);
+                    float[] fractions = {.49f, .51f, 5f};
+                    int[] expectedSlots = {2, 2+direction, direction < 0 ? 1 : 4};
+                    for (int i = 0; i < fractions.length; i++) {
+                        float distance = direction * spacing * fractions[i];
+                        g.move(horizontal ? distance : 1, horizontal ? 1 : distance, 10, false, horizontal);
+                        assertTrue(g.updateReorder(horizontal, spacing, 5, 0));
+                        assertEquals(expectedSlots[i], g.reorderTarget());
+                        assertEquals(0, g.previewSlot(0));
+                        assertEquals(5, g.previewSlot(5));
+                        assertEquals(2, g.previewSlot(2));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test public void onlyLongPressAlongRailSortsAndDriftCannotTriggerMergeOrDismissal() {
+        RailGesture g = new RailGesture(8);
+        g.begin(100,100);
+        g.move(190,102,10,true,true);
+        assertFalse(g.updateReorder(true,100,5,0));
+        for (boolean bottom : new boolean[]{true,false}) {
+            for (int sign : new int[]{-1,1}) {
+                g.begin(100,100);
+                g.armReorder(1);
+                g.move(103,100+sign*90,10,false,true);
+                assertFalse(g.updateReorder(true,100,5,0));
+                assertEquals(bottom == (sign < 0), g.towardMainHorizontalRail(bottom));
+                assertEquals(bottom == (sign > 0), g.lockedOutwardHorizontalRail(bottom));
+            }
+            g.begin(100,100);
+            g.armReorder(1);
+            g.move(170,102,10,true,true);
+            g.move(178,400,20,true,true);
+            assertTrue(g.updateReorder(true,100,5,0));
+            assertEquals(2,g.reorderTarget());
+            assertFalse(g.towardMainHorizontalRail(bottom));
+            assertFalse(g.lockedOutwardHorizontalRail(bottom));
+        }
+    }
+
+    @Test public void edgeScrollMovesNeighboursAndCancelDiscardsPreview() {
+        RailGesture g = new RailGesture(8);
+        g.begin(100,100);
+        g.armReorder(2);
+        g.move(180,104,10,true,true);
+        assertTrue(g.updateReorder(true,100,7,210));
+        assertEquals(5,g.reorderTarget());
+        assertEquals(2,g.previewSlot(3));
+        assertEquals(4,g.previewSlot(5));
+        assertEquals(6,g.previewSlot(6));
+        g.move(20,102,20,true,true);
+        assertTrue(g.updateReorder(true,100,7,0));
+        assertEquals(1,g.reorderTarget());
+        assertEquals(2,g.previewSlot(1));
+        g.clearReorder();
+        for (int slot = 0; slot <= 7; slot++) assertEquals(slot,g.previewSlot(slot));
+        assertFalse(g.updateReorder(true,100,7,0));
+        assertEquals(0,g.reorderTarget());
     }
 }
